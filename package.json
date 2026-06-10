@@ -1,0 +1,13 @@
+{
+  "name": "munch-match",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "mobile": "npm run start --workspace apps/mobile",
+    "dashboard": "npm run dev --workspace apps/dashboard",
+    "db:push": "supabase db push",
+    "functions:deploy": "supabase functions deploy yelp-deck affiliate-redirect revenuecat-webhook"
+  }
+}

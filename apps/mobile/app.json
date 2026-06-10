@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "Munch Match",
+    "slug": "munch-match",
+    "version": "0.1.0",
+    "scheme": "munchmatch",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#121214",
+    "ios": {
+      "bundleIdentifier": "com.munchmatch.app",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Munch Match shows you restaurants near you. Your location is only used while the app is open.",
+        "LSApplicationQueriesSchemes": ["doordash", "ubereats", "grubhub", "opentable", "resy"]
+      },
+      "usesAppleSignIn": true
+    },
+    "android": {
+      "package": "com.munchmatch.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "com.google.android.gms.permission.AD_ID"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-location",
+      "expo-apple-authentication",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+        }
+      ]
+    ],
+    "extra": {
+      "supabaseUrl": "https://YOUR-PROJECT.supabase.co",
+      "supabaseAnonKey": "YOUR-ANON-KEY",
+      "revenueCatAppleKey": "appl_XXXX",
+      "revenueCatGoogleKey": "goog_XXXX"
+    }
+  }
+}
