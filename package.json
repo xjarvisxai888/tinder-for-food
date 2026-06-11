@@ -10,6 +10,9 @@
   "scripts": {
     "mobile": "npm run start --workspace apps/mobile",
     "dashboard": "npm run dev --workspace apps/dashboard",
+    "typecheck": "npm run typecheck --workspace apps/mobile && npm run typecheck --workspace apps/dashboard",
+    "test:db": "bash supabase/tests/run_local.sh",
+    "check:functions": "cd supabase/functions && deno check --import-map=local_check_import_map.json yelp-deck/index.ts affiliate-redirect/index.ts revenuecat-webhook/index.ts",
     "db:push": "supabase db push",
     "functions:deploy": "supabase functions deploy yelp-deck affiliate-redirect revenuecat-webhook"
   }

@@ -16,7 +16,7 @@
 // If a template is missing we still link to the direct destination so the
 // demo works before affiliate accounts are approved.
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { json, preflight } from "../_shared/http.ts";
 
 const PROVIDERS = ["doordash", "ubereats", "grubhub", "opentable", "resy"] as const;
@@ -74,7 +74,7 @@ async function safeEqual(a: string, b: string): Promise<boolean> {
 }
 
 async function buildTrackedUrl(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   provider: Provider,
   rid: string,
   uid: string | null,

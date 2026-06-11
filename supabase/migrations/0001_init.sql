@@ -20,18 +20,6 @@ language sql immutable parallel safe as $$
   ));
 $$;
 
--- Membership check that bypasses RLS (security definer). Required because a
--- policy on group_members cannot subquery group_members without infinite
--- recursion, and the lobby/match policies depend on membership too.
-create or replace function public.is_lobby_member(p_lobby uuid, p_user uuid)
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1 from public.group_members
-    where lobby_id = p_lobby and user_id = p_user
-  );
-$$;
-
 -- Unambiguous lobby codes: no 0/O/1/I.
 create or replace function public.gen_lobby_code() returns text
 language sql volatile as $$
@@ -175,6 +163,20 @@ create table public.group_matches (
   matched_at timestamptz not null default now(),
   primary key (lobby_id, restaurant_id)
 );
+
+-- Membership check that bypasses RLS (security definer). Required because a
+-- policy on group_members cannot subquery group_members without infinite
+-- recursion, and the lobby/match policies depend on membership too.
+-- (Defined here, after group_members exists — SQL bodies are validated at
+-- creation time.)
+create or replace function public.is_lobby_member(p_lobby uuid, p_user uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.group_members
+    where lobby_id = p_lobby and user_id = p_user
+  );
+$$;
 
 -- Unanimous right-swipe => match. Fires inside the insert transaction so the
 -- Realtime event on group_matches reaches every member.

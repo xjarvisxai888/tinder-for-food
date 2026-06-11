@@ -59,3 +59,15 @@ supabase/
   entitlements via webhook, gate enforced in the `create_lobby` RPC.
 - **B2B SaaS** → dashboard analytics views + Stripe billing.
 - **Ads (dark)** → `apps/mobile/src/lib/ads.ts`, `app_config.ads_enabled`.
+
+## Verification
+
+- `npm run typecheck` — strict TypeScript across mobile + dashboard.
+- `npm run test:db` — applies the migration to a scratch local Postgres
+  (Supabase env stubbed via `supabase/tests/local_stub.sql`) and runs
+  `smoke_test.sql`: sponsored-billing integrity (one charge per user,
+  restaurant binding, impression requirement, owner column locks), the
+  freemium lobby gate, the full group-swipe flow incl. the unanimity match
+  trigger, RLS visibility for lobby members, and entitlement-event ordering.
+- `npm run check:functions` — Deno typecheck of the edge functions (uses a
+  local import map so blocked networks resolve supabase-js from npm).
