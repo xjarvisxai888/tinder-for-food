@@ -17,3 +17,12 @@ for f in ../migrations/*.sql; do
   $PSQL -f "$f"
 done
 $PSQL -f smoke_test.sql
+
+# The demo seed must also stay appliable (it's part of the pitch setup).
+$PSQL -f ../seed_demo.sql >/dev/null
+$PSQL -c "do \$\$ begin
+  if (select count(*) from public.swipes where restaurant_id like 'demo-%') < 1000 then
+    raise exception 'seed_demo: expected >=1000 demo swipes';
+  end if;
+end \$\$;"
+echo "seed_demo.sql applied and verified"

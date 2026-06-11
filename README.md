@@ -71,3 +71,16 @@ supabase/
   trigger, RLS visibility for lobby members, and entitlement-event ordering.
 - `npm run check:functions` — Deno typecheck of the edge functions (uses a
   local import map so blocked networks resolve supabase-js from npm).
+
+All three run in CI on every push (`.github/workflows/ci.yml`).
+
+## Demo data
+
+`supabase/seed_demo.sql` populates 8 demo restaurants, 40 diners, and 30 days
+of swipes with deliberate per-photo performance differences. Pitch flow:
+
+1. Run the seed in the Supabase SQL editor (re-runnable; clears old demo rows).
+2. Sign up in the dashboard and claim **Taco Verde (Demo)** — Overview and
+   Photo performance are immediately populated.
+3. To demo campaigns, upgrade the account in the SQL editor:
+   `update public.restaurant_accounts set plan = 'pro';`
