@@ -46,6 +46,10 @@ export const useLocationStore = create<LocationState>((set, get) => ({
         return null;
       }
 
+      // Record the grant before fetching: if the position lookup below throws
+      // (location services off), the UI must not stay stuck on "unknown".
+      set({ permission: 'granted' });
+
       // Balanced accuracy: fast fix, plenty for restaurant discovery, and
       // works under iOS reduced-accuracy mode without extra prompts.
       const last = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 });

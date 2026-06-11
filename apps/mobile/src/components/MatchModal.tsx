@@ -2,8 +2,9 @@
 // display ads — it sells delivery orders and reservations instead.
 
 import React, { useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import {
   DELIVERY_PROVIDERS,
@@ -22,6 +23,7 @@ interface Props {
 }
 
 export function MatchModal({ card, visible, onClose, matchLabel = "It's a Munch!" }: Props) {
+  const queryClient = useQueryClient();
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -29,6 +31,8 @@ export function MatchModal({ card, visible, onClose, matchLabel = "It's a Munch!
     setBusy(provider);
     try {
       await openMonetizedLink(provider, card);
+    } catch {
+      Alert.alert('Could not open link', 'Check your connection and try again.');
     } finally {
       setBusy(null);
     }
@@ -38,6 +42,7 @@ export function MatchModal({ card, visible, onClose, matchLabel = "It's a Munch!
     try {
       await addFavorite(card.id);
       setSaved(true);
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
     } catch {
       // favorites are non-critical; the modal stays usable
     }

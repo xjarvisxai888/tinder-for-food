@@ -9,7 +9,7 @@ import { colors, radius, spacing, type as t } from '@/theme/tokens';
 import type { Restaurant } from '@/types';
 
 export default function SavedScreen() {
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isRefetching, refetch } = useQuery({
     queryKey: ['favorites'],
     queryFn: listFavorites,
   });
@@ -21,7 +21,7 @@ export default function SavedScreen() {
       <FlatList
         data={data ?? []}
         keyExtractor={(r) => r.id}
-        refreshing={isLoading}
+        refreshing={isRefetching}
         onRefresh={() => void refetch()}
         contentContainerStyle={styles.list}
         ListEmptyComponent={

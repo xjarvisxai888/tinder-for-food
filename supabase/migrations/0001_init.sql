@@ -20,6 +20,18 @@ language sql immutable parallel safe as $$
   ));
 $$;
 
+-- Membership check that bypasses RLS (security definer). Required because a
+-- policy on group_members cannot subquery group_members without infinite
+-- recursion, and the lobby/match policies depend on membership too.
+create or replace function public.is_lobby_member(p_lobby uuid, p_user uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.group_members
+    where lobby_id = p_lobby and user_id = p_user
+  );
+$$;
+
 -- Unambiguous lobby codes: no 0/O/1/I.
 create or replace function public.gen_lobby_code() returns text
 language sql volatile as $$
@@ -176,6 +188,11 @@ begin
     return new;
   end if;
 
+  -- Serialize per lobby: two members right-swiping the same restaurant
+  -- concurrently must not both miss the unanimity count (MVCC snapshots
+  -- would hide each other's uncommitted insert).
+  perform pg_advisory_xact_lock(hashtextextended(new.lobby_id::text, 0));
+
   select count(*) into member_count
   from public.group_members where lobby_id = new.lobby_id;
 
@@ -211,6 +228,27 @@ create table public.entitlements (
   updated_at timestamptz not null default now(),
   primary key (user_id, entitlement)
 );
+
+-- Monotonic entitlement writer for the RevenueCat webhook: an event only
+-- applies if it is newer than the last applied event (updated_at stores the
+-- event timestamp), so delayed/redelivered events can't shrink or revoke a
+-- newer entitlement.
+create or replace function public.apply_entitlement(
+  p_user uuid,
+  p_entitlement text,
+  p_expires_at timestamptz,
+  p_event_at timestamptz
+) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.entitlements (user_id, entitlement, expires_at, updated_at)
+  values (p_user, p_entitlement, p_expires_at, p_event_at)
+  on conflict (user_id, entitlement) do update
+    set expires_at = excluded.expires_at,
+        updated_at = excluded.updated_at
+    where entitlements.updated_at < excluded.updated_at;
+end;
+$$;
 
 create or replace function public.has_entitlement(p_user uuid, p_entitlement text)
 returns boolean language sql stable security definer set search_path = public as $$
@@ -291,7 +329,8 @@ create table public.app_config (
 );
 
 insert into public.app_config (key, value) values
-  ('ads_enabled', 'false'::jsonb),
+  ('ads_enabled', 'false'::jsonb),          -- AdMob display ads kill-switch
+  ('sponsored_enabled', 'true'::jsonb),     -- sponsored-card insertion kill-switch
   ('sponsored_slot_interval', '5'::jsonb),
   ('free_lobbies_per_week', '3'::jsonb),
   ('deck_dedupe_days', '14'::jsonb);
@@ -333,13 +372,23 @@ begin
 
   if p_campaign_id is not null and p_direction = 'right' then
     -- Atomic budget check + spend: the WHERE clause guarantees we never
-    -- overspend even under concurrent right-swipes.
+    -- overspend even under concurrent right-swipes. The campaign must belong
+    -- to the swiped restaurant AND an impression must have been served to
+    -- this user — otherwise a malicious client could drain a competitor's
+    -- budget by passing an arbitrary campaign id.
     update public.sponsored_campaigns
        set spent_cents = spent_cents + cost_per_right_swipe_cents
      where id = p_campaign_id
+       and restaurant_id = p_restaurant_id
        and status = 'active'
        and spent_cents + cost_per_right_swipe_cents <= budget_cents
        and now() between starts_at and ends_at
+       and exists (
+         select 1 from public.sponsored_events se
+         where se.campaign_id = p_campaign_id
+           and se.user_id = v_user
+           and se.kind = 'impression'
+       )
     returning cost_per_right_swipe_cents into v_cost;
 
     if v_cost is not null then
@@ -376,11 +425,13 @@ declare
   v_free_limit integer;
   v_used integer;
   v_lobby public.group_lobbies;
+  v_attempt integer;
 begin
   if v_user is null then raise exception 'not authenticated'; end if;
 
   if not public.has_entitlement(v_user, 'plus') then
-    select (value)::integer into v_free_limit
+    -- jsonb has no direct ::integer cast; extract the scalar as text first.
+    select (value #>> '{}')::integer into v_free_limit
     from public.app_config where key = 'free_lobbies_per_week';
 
     select count(*) into v_used
@@ -392,9 +443,17 @@ begin
     end if;
   end if;
 
-  insert into public.group_lobbies (host_id, latitude, longitude, radius_m)
-  values (v_user, p_lat, p_lng, least(p_radius_m, 40000))
-  returning * into v_lobby;
+  -- Lobby codes are random 6-char strings; retry on the rare collision.
+  for v_attempt in 1..5 loop
+    begin
+      insert into public.group_lobbies (host_id, latitude, longitude, radius_m)
+      values (v_user, p_lat, p_lng, least(p_radius_m, 40000))
+      returning * into v_lobby;
+      exit;
+    exception when unique_violation then
+      if v_attempt = 5 then raise; end if;
+    end;
+  end loop;
 
   insert into public.group_members (lobby_id, user_id) values (v_lobby.id, v_user);
   return v_lobby;
@@ -450,6 +509,14 @@ begin
     select 1 from public.group_members where lobby_id = p_lobby_id and user_id = v_user
   ) then
     raise exception 'NOT_A_MEMBER' using errcode = 'P0001';
+  end if;
+
+  -- Swiping is only valid while the lobby is live and in its swiping phase.
+  if not exists (
+    select 1 from public.group_lobbies
+    where id = p_lobby_id and status = 'swiping' and expires_at > now()
+  ) then
+    raise exception 'LOBBY_NOT_SWIPING' using errcode = 'P0001';
   end if;
 
   insert into public.group_swipes (lobby_id, user_id, restaurant_id, direction)
@@ -534,27 +601,20 @@ create policy swipes_select_owner on public.swipes for select to authenticated
 create policy favorites_all on public.favorites for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- lobbies: members read; creation via create_lobby RPC only
+-- lobbies: members read; creation via create_lobby RPC only.
+-- All three policies go through is_lobby_member (security definer) — a
+-- direct subquery on group_members would recurse infinitely under RLS.
 create policy lobbies_select on public.group_lobbies for select to authenticated
-  using (exists (
-    select 1 from public.group_members m
-    where m.lobby_id = group_lobbies.id and m.user_id = auth.uid()
-  ));
+  using (public.is_lobby_member(group_lobbies.id, auth.uid()));
 
 create policy members_select on public.group_members for select to authenticated
-  using (exists (
-    select 1 from public.group_members me
-    where me.lobby_id = group_members.lobby_id and me.user_id = auth.uid()
-  ));
+  using (public.is_lobby_member(group_members.lobby_id, auth.uid()));
 
 create policy group_swipes_select_own on public.group_swipes for select to authenticated
   using (user_id = auth.uid());
 
 create policy group_matches_select on public.group_matches for select to authenticated
-  using (exists (
-    select 1 from public.group_members m
-    where m.lobby_id = group_matches.lobby_id and m.user_id = auth.uid()
-  ));
+  using (public.is_lobby_member(group_matches.lobby_id, auth.uid()));
 
 -- entitlements: read own; written by revenuecat-webhook (service role)
 create policy entitlements_select on public.entitlements for select to authenticated
@@ -563,8 +623,11 @@ create policy entitlements_select on public.entitlements for select to authentic
 -- B2B: owners manage their own accounts & campaigns
 create policy accounts_select on public.restaurant_accounts for select to authenticated
   using (owner_id = auth.uid());
+-- plan = 'none' is pinned at insert: only the Stripe webhook (service role,
+-- bypasses RLS) may raise a plan. Without this, owners could self-grant
+-- 'pro' by inserting their claim row with the plan field set.
 create policy accounts_insert on public.restaurant_accounts for insert to authenticated
-  with check (owner_id = auth.uid());
+  with check (owner_id = auth.uid() and plan = 'none');
 
 create policy campaigns_select on public.sponsored_campaigns for select to authenticated
   using (exists (
@@ -581,6 +644,17 @@ create policy campaigns_update on public.sponsored_campaigns for update to authe
     select 1 from public.restaurant_accounts ra
     where ra.id = sponsored_campaigns.account_id and ra.owner_id = auth.uid()
   ));
+
+-- RLS cannot restrict columns, so without these grants an owner could zero
+-- out spent_cents (free sponsored placement) or set it at insert time.
+-- Owners may only pause/resume (status); budgets and spend are server-managed
+-- after creation.
+revoke update on public.sponsored_campaigns from authenticated;
+grant update (status) on public.sponsored_campaigns to authenticated;
+revoke insert on public.sponsored_campaigns from authenticated;
+grant insert (account_id, restaurant_id, budget_cents, cost_per_right_swipe_cents,
+              radius_m, daily_user_frequency_cap, starts_at, ends_at)
+  on public.sponsored_campaigns to authenticated;
 
 -- sponsored_events: owners read their campaigns' events (spend audit)
 create policy sponsored_events_select on public.sponsored_events for select to authenticated

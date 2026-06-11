@@ -18,9 +18,18 @@ interface DeckCard extends ProviderRestaurant {
   distance_m: number;
 }
 
-function cacheKey(lat: number, lng: number, radiusM: number, page: number): string {
+function cacheKey(
+  lat: number,
+  lng: number,
+  radiusM: number,
+  page: number,
+  categories: string,
+  price: string,
+): string {
   // ~110m buckets so nearby users share cache entries (protects Yelp quota).
-  return `${lat.toFixed(3)}:${lng.toFixed(3)}:${radiusM}:${page}`;
+  // Filters are part of the key — otherwise a filtered search would poison
+  // the cache for unfiltered users at the same location.
+  return `${lat.toFixed(3)}:${lng.toFixed(3)}:${radiusM}:${page}:${categories}:${price}`;
 }
 
 function haversineM(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -50,17 +59,20 @@ Deno.serve(async (req) => {
     } = await userClient.auth.getUser();
     if (!user) return json({ error: "unauthorized" }, 401);
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body) return json({ error: "invalid JSON body" }, 400);
     const lat = Number(body.latitude);
     const lng = Number(body.longitude);
     const radiusM = Math.min(Number(body.radius_m) || 5000, 40000);
     const page = Math.max(Number(body.page) || 0, 0);
+    const categories = typeof body.categories === "string" ? body.categories : "";
+    const price = typeof body.price === "string" ? body.price : "";
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       return json({ error: "latitude/longitude required" }, 400);
     }
 
     // ---- 1. search (cache-first) ----
-    const key = cacheKey(lat, lng, radiusM, page);
+    const key = cacheKey(lat, lng, radiusM, page, categories, price);
     let restaurantIds: string[] = [];
     let total = 0;
 
@@ -83,8 +95,8 @@ Deno.serve(async (req) => {
         radiusM,
         offset: page * PAGE_SIZE,
         limit: PAGE_SIZE,
-        categories: typeof body.categories === "string" ? body.categories : undefined,
-        price: typeof body.price === "string" ? body.price : undefined,
+        categories: categories || undefined,
+        price: price || undefined,
       });
       total = result.total;
 
@@ -120,10 +132,11 @@ Deno.serve(async (req) => {
     const { data: configRows } = await admin
       .from("app_config")
       .select("key, value")
-      .in("key", ["sponsored_slot_interval", "deck_dedupe_days"]);
+      .in("key", ["sponsored_slot_interval", "deck_dedupe_days", "sponsored_enabled"]);
     const config = Object.fromEntries((configRows ?? []).map((r) => [r.key, r.value]));
     const dedupeDays = Number(config["deck_dedupe_days"] ?? 14);
     const slotInterval = Math.max(Number(config["sponsored_slot_interval"] ?? 5), 2);
+    const sponsoredEnabled = config["sponsored_enabled"] !== false; // kill-switch
 
     const { data: rows, error: restErr } = await admin
       .from("restaurants")
@@ -153,14 +166,16 @@ Deno.serve(async (req) => {
         } as DeckCard;
       });
 
-    // ---- 3. sponsored insertion ----
+    // ---- 3. sponsored insertion (gated by the sponsored_enabled switch) ----
     const nowIso = new Date().toISOString();
-    const { data: campaigns } = await admin
-      .from("sponsored_campaigns")
-      .select("*, restaurants(*)")
-      .eq("status", "active")
-      .lte("starts_at", nowIso)
-      .gte("ends_at", nowIso);
+    const { data: campaigns } = sponsoredEnabled
+      ? await admin
+          .from("sponsored_campaigns")
+          .select("*, restaurants(*)")
+          .eq("status", "active")
+          .lte("starts_at", nowIso)
+          .gte("ends_at", nowIso)
+      : { data: [] as never[] };
 
     const sponsoredCards: DeckCard[] = [];
     for (const c of campaigns ?? []) {
@@ -201,6 +216,11 @@ Deno.serve(async (req) => {
       }
       deck.push(card);
     });
+    // Short/empty organic page: still serve one eligible sponsored card
+    // rather than dropping paid placements on the floor.
+    if (sIdx === 0 && sponsoredCards.length > 0 && organic.length < slotInterval) {
+      deck.push(sponsoredCards[sIdx++]);
+    }
 
     // Log impressions for inserted sponsored cards (fire-and-record).
     if (sIdx > 0) {

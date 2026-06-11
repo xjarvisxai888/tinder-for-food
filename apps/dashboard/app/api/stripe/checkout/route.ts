@@ -3,7 +3,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { PLAN_PRICES, stripe } from '@/lib/stripe';
+import { getStripe, PLAN_PRICES } from '@/lib/stripe';
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,7 +19,10 @@ export async function POST(req: NextRequest) {
     } = await admin.auth.getUser(token);
     if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
-    const { plan, accountId } = await req.json();
+    const { plan, accountId } = (await req.json()) as {
+      plan?: string;
+      accountId?: string;
+    };
     if (plan !== 'basic' && plan !== 'pro') {
       return NextResponse.json({ error: 'invalid plan' }, { status: 400 });
     }
@@ -33,9 +36,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 
+    const priceId = PLAN_PRICES[plan];
+    if (!priceId) {
+      return NextResponse.json({ error: 'plan not configured' }, { status: 500 });
+    }
+
     let customerId = account.stripe_customer_id;
     if (!customerId) {
-      const customer = await stripe.customers.create({
+      const customer = await getStripe().customers.create({
         email: user.email ?? undefined,
         metadata: { account_id: account.id },
       });
@@ -47,10 +55,10 @@ export async function POST(req: NextRequest) {
     }
 
     const origin = req.headers.get('origin') ?? process.env.DASHBOARD_URL ?? 'http://localhost:3001';
-    const session = await stripe.checkout.sessions.create({
+    const session = await getStripe().checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
-      line_items: [{ price: PLAN_PRICES[plan], quantity: 1 }],
+      line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${origin}/billing?status=success`,
       cancel_url: `${origin}/billing?status=cancelled`,
       metadata: { account_id: account.id, plan },

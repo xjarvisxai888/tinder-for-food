@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Shell, useAccount } from '@/components/Shell';
+import { useAccount } from '@/components/Shell';
 import { supabaseBrowser } from '@/lib/supabase';
 
 interface Campaign {
@@ -18,7 +18,7 @@ interface Campaign {
   ends_at: string;
 }
 
-function CampaignsInner() {
+export default function CampaignsPage() {
   const account = useAccount();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [budget, setBudget] = useState('100');
@@ -161,10 +161,3 @@ function CampaignsInner() {
   );
 }
 
-export default function CampaignsPage() {
-  return (
-    <Shell>
-      <CampaignsInner />
-    </Shell>
-  );
-}

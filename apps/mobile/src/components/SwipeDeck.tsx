@@ -14,6 +14,7 @@ import Animated, {
   Extrapolation,
   interpolate,
   runOnJS,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -64,18 +65,31 @@ const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(
       [card, onSwiped],
     );
 
+    // Runs entirely on the UI thread so the lock check-and-set is serialized
+    // with the gesture's onEnd — a button press racing a fling can no longer
+    // cancel the gesture animation and record the wrong direction.
     const flyOut = useCallback(
       (direction: SwipeDirection) => {
-        if (locked.value) return;
-        locked.value = true;
-        ty.value = withTiming(ty.value + 30, { duration: 260 });
-        tx.value = withTiming(
-          direction === 'right' ? FLY_OUT_X : -FLY_OUT_X,
-          { duration: 260 },
-          (finished) => {
-            if (finished) runOnJS(complete)(direction);
-          },
-        );
+        runOnUI(() => {
+          'worklet';
+          if (locked.value) return;
+          locked.value = true;
+          ty.value = withTiming(ty.value + 30, { duration: 260 });
+          tx.value = withTiming(
+            direction === 'right' ? FLY_OUT_X : -FLY_OUT_X,
+            { duration: 260 },
+            (finished) => {
+              if (finished) {
+                runOnJS(complete)(direction);
+              } else {
+                // Animation cancelled: release the lock so the card stays usable.
+                locked.value = false;
+                tx.value = withSpring(0, { damping: 16 });
+                ty.value = withSpring(0, { damping: 16 });
+              }
+            },
+          );
+        })();
       },
       [complete, locked, tx, ty],
     );
@@ -103,7 +117,13 @@ const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(
             goRight ? FLY_OUT_X : -FLY_OUT_X,
             { duration: 220 },
             (finished) => {
-              if (finished) runOnJS(complete)(direction);
+              if (finished) {
+                runOnJS(complete)(direction);
+              } else {
+                locked.value = false;
+                tx.value = withSpring(0, { damping: 16 });
+                ty.value = withSpring(0, { damping: 16 });
+              }
             },
           );
         } else {

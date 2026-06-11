@@ -2,9 +2,21 @@
 // Signature-verified; idempotent by construction (state-setting updates).
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
-import { stripe } from '@/lib/stripe';
+import { getStripe, planFromPriceId } from '@/lib/stripe';
+
+const INACTIVE_STATUSES = ['canceled', 'unpaid', 'incomplete_expired'];
+
+// A lapsed plan must also stop the account's campaigns from spending.
+async function downgradeAccount(admin: SupabaseClient, accountId: string) {
+  await admin.from('restaurant_accounts').update({ plan: 'none' }).eq('id', accountId);
+  await admin
+    .from('sponsored_campaigns')
+    .update({ status: 'ended' })
+    .eq('account_id', accountId)
+    .in('status', ['active', 'paused']);
+}
 
 export async function POST(req: NextRequest) {
   const signature = req.headers.get('stripe-signature');
@@ -13,7 +25,7 @@ export async function POST(req: NextRequest) {
   let event: Stripe.Event;
   try {
     const rawBody = await req.text();
-    event = stripe.webhooks.constructEvent(
+    event = getStripe().webhooks.constructEvent(
       rawBody,
       signature,
       process.env.STRIPE_WEBHOOK_SECRET!,
@@ -40,35 +52,21 @@ export async function POST(req: NextRequest) {
     case 'customer.subscription.updated': {
       const sub = event.data.object as Stripe.Subscription;
       const accountId = sub.metadata?.account_id;
-      const plan = sub.metadata?.plan;
-      if (accountId) {
-        if (sub.status === 'active' && (plan === 'basic' || plan === 'pro')) {
+      if (!accountId) break;
+      if (sub.status === 'active') {
+        const plan = planFromPriceId(sub.items.data[0]?.price?.id);
+        if (plan) {
           await admin.from('restaurant_accounts').update({ plan }).eq('id', accountId);
-        } else if (['canceled', 'unpaid', 'incomplete_expired'].includes(sub.status)) {
-          await admin.from('restaurant_accounts').update({ plan: 'none' }).eq('id', accountId);
         }
+      } else if (INACTIVE_STATUSES.includes(sub.status)) {
+        await downgradeAccount(admin, accountId);
       }
       break;
     }
     case 'customer.subscription.deleted': {
       const sub = event.data.object as Stripe.Subscription;
       const accountId = sub.metadata?.account_id;
-      if (accountId) {
-        await admin.from('restaurant_accounts').update({ plan: 'none' }).eq('id', accountId);
-        // Plan lapsed: stop spending their campaigns too.
-        const { data: account } = await admin
-          .from('restaurant_accounts')
-          .select('id')
-          .eq('id', accountId)
-          .single();
-        if (account) {
-          await admin
-            .from('sponsored_campaigns')
-            .update({ status: 'ended' })
-            .eq('account_id', accountId)
-            .in('status', ['active', 'paused']);
-        }
-      }
+      if (accountId) await downgradeAccount(admin, accountId);
       break;
     }
     default:

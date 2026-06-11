@@ -14,6 +14,9 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
+    // PKCE is required on native: OAuth redirects deliver a ?code= param and
+    // exchangeCodeForSession needs the persisted code_verifier.
+    flowType: 'pkce',
   },
 });
 

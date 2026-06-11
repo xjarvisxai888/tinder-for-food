@@ -4,6 +4,9 @@
   "workspaces": [
     "apps/*"
   ],
+  "overrides": {
+    "@types/react": "~19.0.10"
+  },
   "scripts": {
     "mobile": "npm run start --workspace apps/mobile",
     "dashboard": "npm run dev --workspace apps/dashboard",

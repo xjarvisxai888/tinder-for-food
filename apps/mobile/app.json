@@ -11,6 +11,7 @@
       "bundleIdentifier": "com.munchmatch.app",
       "supportsTablet": false,
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "Munch Match shows you restaurants near you. Your location is only used while the app is open.",
         "LSApplicationQueriesSchemes": ["doordash", "ubereats", "grubhub", "opentable", "resy"]
       },
@@ -32,7 +33,8 @@
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-3940256099942544~3347511713",
-          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511",
+          "userTrackingUsageDescription": "This identifier is used to show you more relevant ads."
         }
       ]
     ],
@@ -40,7 +42,9 @@
       "supabaseUrl": "https://YOUR-PROJECT.supabase.co",
       "supabaseAnonKey": "YOUR-ANON-KEY",
       "revenueCatAppleKey": "appl_XXXX",
-      "revenueCatGoogleKey": "goog_XXXX"
+      "revenueCatGoogleKey": "goog_XXXX",
+      "admobInterstitialIdIos": "",
+      "admobInterstitialIdAndroid": ""
     }
   }
 }

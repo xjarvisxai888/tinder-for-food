@@ -5,7 +5,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Shell } from '@/components/Shell';
 import { supabaseBrowser } from '@/lib/supabase';
 
 interface Result {
@@ -55,7 +54,7 @@ export default function ClaimPage() {
   };
 
   return (
-    <Shell>
+    <>
       <h1>Claim your restaurant</h1>
       <p className="subtitle">
         Search for your restaurant as diners see it. Only restaurants that have appeared in
@@ -99,6 +98,6 @@ export default function ClaimPage() {
           </tbody>
         </table>
       )}
-    </Shell>
+    </>
   );
 }

@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Shell, useAccount } from '@/components/Shell';
+import { useAccount } from '@/components/Shell';
 import { supabaseBrowser } from '@/lib/supabase';
 
 interface DayStat {
@@ -21,7 +21,7 @@ interface DayStat {
   right_rate: number;
 }
 
-function OverviewInner() {
+export default function OverviewPage() {
   const account = useAccount();
   const [stats, setStats] = useState<DayStat[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,10 +98,3 @@ function OverviewInner() {
   );
 }
 
-export default function OverviewPage() {
-  return (
-    <Shell>
-      <OverviewInner />
-    </Shell>
-  );
-}

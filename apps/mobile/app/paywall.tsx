@@ -42,6 +42,8 @@ export default function PaywallScreen() {
       refresh();
       if (ok) router.back();
       else Alert.alert('No purchases found for this account.');
+    } catch (e) {
+      Alert.alert('Restore failed', e instanceof Error ? e.message : 'Try again later.');
     } finally {
       setRestoring(false);
     }

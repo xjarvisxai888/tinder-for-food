@@ -3,7 +3,7 @@
 // Stripe subscription checkout for the analytics + campaigns plans.
 
 import { useState } from 'react';
-import { Shell, useAccount } from '@/components/Shell';
+import { useAccount } from '@/components/Shell';
 import { supabaseBrowser } from '@/lib/supabase';
 
 const PLANS = [
@@ -26,7 +26,7 @@ const PLANS = [
   },
 ];
 
-function BillingInner() {
+export default function BillingPage() {
   const account = useAccount();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,10 +91,3 @@ function BillingInner() {
   );
 }
 
-export default function BillingPage() {
-  return (
-    <Shell>
-      <BillingInner />
-    </Shell>
-  );
-}

@@ -32,12 +32,17 @@ export default function SwipeScreen() {
   }, [requestAndFetch]);
 
   useEffect(() => {
-    if (config.adsEnabled) {
-      void initAds(true).then(() => {
-        adRef.current = loadEndOfDeckAd(true, isPlus);
-      });
-    }
-    return () => adRef.current?.destroy();
+    if (!config.adsEnabled) return;
+    let disposed = false;
+    void initAds(true).then(() => {
+      if (disposed) return; // unmounted while consent/init was in flight
+      adRef.current = loadEndOfDeckAd(true, isPlus);
+    });
+    return () => {
+      disposed = true;
+      adRef.current?.destroy();
+      adRef.current = null;
+    };
   }, [config.adsEnabled, isPlus]);
 
   useEffect(() => {
@@ -63,10 +68,12 @@ export default function SwipeScreen() {
     );
   } else if (error && cards.length === 0) {
     content = <EmptyDeck reason="error" errorMessage={error} onRetry={reload} />;
-  } else if (cards.length === 0 && loading) {
-    content = <EmptyDeck reason="loading" onRetry={reload} />;
   } else if (exhausted) {
     content = <EmptyDeck reason="exhausted" onRetry={reload} />;
+  } else if (cards.length === 0) {
+    // Covers both an active fetch and transient gaps between pages — never
+    // render an empty deck area with live-looking action buttons.
+    content = <EmptyDeck reason="loading" onRetry={reload} />;
   } else {
     content = (
       <>

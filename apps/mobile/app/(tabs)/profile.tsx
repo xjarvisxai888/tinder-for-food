@@ -35,6 +35,8 @@ export default function ProfileScreen() {
       }
       setOverride({ latitude: results[0].latitude, longitude: results[0].longitude });
       Alert.alert('Passport set ✈️', `Your deck now shows ${city.trim()}.`);
+    } catch {
+      Alert.alert('Could not look up that city', 'Check your connection and try again.');
     } finally {
       setGeocoding(false);
     }
@@ -100,15 +102,19 @@ export default function ProfileScreen() {
           <Button title="Get Munch Match Plus+" onPress={() => router.push('/paywall')} />
         )}
 
-        <View style={styles.footer}>
-          <Button
-            title="Sign out"
-            variant="ghost"
-            onPress={() =>
-              void signOut().catch(() => Alert.alert('Could not sign out. Try again.'))
-            }
-          />
-        </View>
+        {/* Guests have no credentials to return with — signing them out
+            would orphan their swipes and saves forever. */}
+        {!isGuest && (
+          <View style={styles.footer}>
+            <Button
+              title="Sign out"
+              variant="ghost"
+              onPress={() =>
+                void signOut().catch(() => Alert.alert('Could not sign out. Try again.'))
+              }
+            />
+          </View>
+        )}
       </View>
     </SafeAreaView>
   );

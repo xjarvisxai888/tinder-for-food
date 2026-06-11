@@ -4,7 +4,7 @@
 // photos was on screen when diners said yes or no.
 
 import { useEffect, useState } from 'react';
-import { Shell, useAccount } from '@/components/Shell';
+import { useAccount } from '@/components/Shell';
 import { supabaseBrowser } from '@/lib/supabase';
 
 interface PhotoStat {
@@ -14,7 +14,7 @@ interface PhotoStat {
   right_rate: number;
 }
 
-function PhotosInner() {
+export default function PhotosPage() {
   const account = useAccount();
   const [stats, setStats] = useState<PhotoStat[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,10 +79,3 @@ function PhotosInner() {
   );
 }
 
-export default function PhotosPage() {
-  return (
-    <Shell>
-      <PhotosInner />
-    </Shell>
-  );
-}

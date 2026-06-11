@@ -19,13 +19,19 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     const supabase = supabaseBrowser();
-    const { error } =
+    const { data, error } =
       mode === 'signin'
         ? await supabase.auth.signInWithPassword({ email, password })
         : await supabase.auth.signUp({ email, password });
     setBusy(false);
     if (error) {
       setError(error.message);
+      return;
+    }
+    // With email confirmation enabled, signUp returns no session yet —
+    // redirecting would just bounce back here.
+    if (!data.session) {
+      setError('Check your email to confirm your account, then sign in.');
       return;
     }
     router.push('/overview');

@@ -1,7 +1,8 @@
-// Outbound monetized links. Everything routes through the affiliate-redirect
-// edge function so every click is logged and affiliate-wrapped server-side;
-// the 302 destination opens the provider's app via universal links when
-// installed, web otherwise.
+// Outbound monetized links. The client POSTs to the affiliate-redirect edge
+// function with its JWT — the click is logged server-side attributed to the
+// *verified* user (a uid query param would be spoofable) — then opens the
+// returned affiliate-wrapped URL. Universal links escalate to the provider's
+// native app when installed.
 
 import * as WebBrowser from 'expo-web-browser';
 import { functionsUrl, supabase } from '@/lib/supabase';
@@ -22,11 +23,21 @@ export async function openMonetizedLink(
   provider: DeliveryProvider | ReservationProvider,
   restaurant: Pick<Restaurant, 'id'>,
 ): Promise<void> {
-  const { data } = await supabase.auth.getUser();
-  const uid = data.user?.id ?? '';
-  const url =
-    `${functionsUrl('affiliate-redirect')}?provider=${provider}` +
-    `&rid=${encodeURIComponent(restaurant.id)}&uid=${encodeURIComponent(uid)}`;
-  // In-app browser follows the 302; universal links escalate to native apps.
-  await WebBrowser.openBrowserAsync(url);
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error('No session');
+
+  const res = await fetch(functionsUrl('affiliate-redirect'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ provider, rid: restaurant.id }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.url) {
+    throw new Error(body?.error ?? 'Could not open link');
+  }
+  await WebBrowser.openBrowserAsync(body.url);
 }

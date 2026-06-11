@@ -1,5 +1,7 @@
-// Deck state machine: paged fetching, optimistic card removal, prefetch when
-// the deck runs low, and a retry queue so swipes recorded offline aren't lost.
+// Deck state machine: paged fetching with an epoch guard (a location change
+// abandons in-flight fetches so stale-city cards never land in the new deck),
+// optimistic card removal, effect-driven prefetch, and a retry queue that
+// captures swipe-time session/coords so offline swipes replay faithfully.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchDeck, recordSwipe } from '@/api/deck';
@@ -9,21 +11,33 @@ import type { DeckCard, SwipeDirection } from '@/types';
 
 const PREFETCH_AT = 5;
 
+interface Coords {
+  latitude: number;
+  longitude: number;
+}
+
 interface PendingSwipe {
   card: DeckCard;
   direction: SwipeDirection;
   visiblePhotoUrl: string | null;
+  sessionId: string;
+  coords: Coords | null;
 }
 
 export function useDeck(options?: {
   groupMode?: boolean;
   radiusM?: number;
-  coords?: { latitude: number; longitude: number } | null;
+  coords?: Coords | null;
 }) {
   const storeCoords = useLocationStore((s) => s.override ?? s.coords);
   // Group lobbies pin the deck to the lobby's coordinates so every member
-  // gets an identical card sequence (the search cache key matches).
-  const coords = options?.coords ?? storeCoords;
+  // gets an identical card sequence (the search cache key matches). Group
+  // mode must never fall back to device location — until the lobby row
+  // loads, there is no deck.
+  const coords = options?.groupMode
+    ? (options.coords ?? null)
+    : (options?.coords ?? storeCoords);
+
   const [cards, setCards] = useState<DeckCard[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +45,7 @@ export function useDeck(options?: {
 
   const pageRef = useRef(0);
   const fetchingRef = useRef(false);
+  const epochRef = useRef(0);
   const sessionIdRef = useRef(uuidv4());
   const retryQueueRef = useRef<PendingSwipe[]>([]);
   const coordsKey = coords ? `${coords.latitude.toFixed(3)}:${coords.longitude.toFixed(3)}` : null;
@@ -38,6 +53,7 @@ export function useDeck(options?: {
   const loadPage = useCallback(
     async (page: number, replace: boolean) => {
       if (!coords || fetchingRef.current) return;
+      const epoch = epochRef.current;
       fetchingRef.current = true;
       setLoading(true);
       setError(null);
@@ -48,6 +64,7 @@ export function useDeck(options?: {
           radiusM: options?.radiusM ?? 8000,
           page,
         });
+        if (epoch !== epochRef.current) return; // stale location — discard
         let incoming = res.cards;
         if (options?.groupMode) {
           // Group decks must be identical for every member; sponsored slots
@@ -62,24 +79,39 @@ export function useDeck(options?: {
         pageRef.current = page;
         setExhausted(res.exhausted);
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Could not load restaurants');
+        if (epoch === epochRef.current) {
+          setError(e instanceof Error ? e.message : 'Could not load restaurants');
+        }
       } finally {
-        fetchingRef.current = false;
-        setLoading(false);
+        if (epoch === epochRef.current) {
+          fetchingRef.current = false;
+          setLoading(false);
+        }
       }
     },
     [coords, options?.groupMode, options?.radiusM],
   );
 
-  // New location (incl. Passport override) => fresh session + fresh deck.
+  // New location (incl. Passport override / lobby load) => abandon any
+  // in-flight fetch and start a fresh session + deck.
   useEffect(() => {
     if (!coordsKey) return;
+    epochRef.current += 1;
+    fetchingRef.current = false;
     sessionIdRef.current = uuidv4();
     setExhausted(false);
     setCards([]);
     void loadPage(0, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coordsKey]);
+
+  // Prefetch as an effect (not inside a setState updater, which must stay
+  // pure) — also naturally retries once an in-flight fetch settles.
+  useEffect(() => {
+    if (cards.length > 0 && cards.length <= PREFETCH_AT && !exhausted && !loading) {
+      void loadPage(pageRef.current + 1, false);
+    }
+  }, [cards.length, exhausted, loading, loadPage]);
 
   const flushRetryQueue = useCallback(async () => {
     const queue = retryQueueRef.current;
@@ -89,45 +121,44 @@ export function useDeck(options?: {
         await recordSwipe({
           card: pending.card,
           direction: pending.direction,
-          sessionId: sessionIdRef.current,
+          sessionId: pending.sessionId,
           visiblePhotoUrl: pending.visiblePhotoUrl,
-          coords,
+          coords: pending.coords,
         });
       } catch {
         retryQueueRef.current.push(pending);
       }
     }
-  }, [coords]);
+  }, []);
 
   const swipe = useCallback(
     (card: DeckCard, direction: SwipeDirection, visiblePhotoUrl: string | null) => {
-      setCards((prev) => {
-        const next = prev.filter((c) => c.id !== card.id);
-        if (next.length <= PREFETCH_AT && !exhausted) {
-          void loadPage(pageRef.current + 1, false);
-        }
-        return next;
-      });
+      setCards((prev) => prev.filter((c) => c.id !== card.id));
 
       // Group swipes are recorded by the lobby screen via record_group_swipe.
       if (options?.groupMode) return;
 
-      recordSwipe({
+      // Capture swipe-time values: a Passport/location change before a retry
+      // must not relabel this swipe with the new session or coordinates.
+      const pending: PendingSwipe = {
         card,
         direction,
-        sessionId: sessionIdRef.current,
         visiblePhotoUrl,
+        sessionId: sessionIdRef.current,
         coords,
-      })
+      };
+      recordSwipe(pending)
         .then(() => flushRetryQueue())
         .catch(() => {
-          retryQueueRef.current.push({ card, direction, visiblePhotoUrl });
+          retryQueueRef.current.push(pending);
         });
     },
-    [coords, exhausted, loadPage, flushRetryQueue, options?.groupMode],
+    [coords, flushRetryQueue, options?.groupMode],
   );
 
   const reload = useCallback(() => {
+    epochRef.current += 1;
+    fetchingRef.current = false;
     sessionIdRef.current = uuidv4();
     setExhausted(false);
     void loadPage(0, true);

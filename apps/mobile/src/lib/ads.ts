@@ -2,6 +2,8 @@
 // suppressed entirely for Plus subscribers. Only surfaces at end-of-deck;
 // the match screen is never monetized with display ads.
 
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import mobileAds, {
   AdsConsent,
   InterstitialAd,
@@ -9,19 +11,24 @@ import mobileAds, {
   TestIds,
 } from 'react-native-google-mobile-ads';
 
-// Google sample ad units; replaced via remote config / env at launch.
-const END_OF_DECK_AD_UNIT = __DEV__ ? TestIds.INTERSTITIAL : TestIds.INTERSTITIAL;
+// Real unit ids come from app config `extra`; dev builds use Google's test id.
+function adUnitId(): string {
+  if (__DEV__) return TestIds.INTERSTITIAL;
+  const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, string>;
+  const real =
+    Platform.OS === 'ios' ? extra.admobInterstitialIdIos : extra.admobInterstitialIdAndroid;
+  return real || TestIds.INTERSTITIAL;
+}
 
 let initialized = false;
 
 export async function initAds(adsEnabled: boolean): Promise<void> {
   if (!adsEnabled || initialized) return;
-  // GDPR/ATT consent flow before any ad request.
-  await AdsConsent.requestInfoUpdate();
-  const consent = await AdsConsent.getConsentInfo();
-  if (consent.isConsentFormAvailable && consent.status === 'REQUIRED') {
-    await AdsConsent.showForm();
-  }
+  // UMP consent (GDPR + iOS ATT) before any ad request. gatherConsent runs
+  // requestInfoUpdate + loadAndShowConsentFormIfRequired in one call and
+  // tells us whether ad requests are permitted at all.
+  const { canRequestAds } = await AdsConsent.gatherConsent();
+  if (!canRequestAds) return;
   await mobileAds().initialize();
   initialized = true;
 }
@@ -32,7 +39,7 @@ export function loadEndOfDeckAd(
 ): { show: () => void; destroy: () => void } | null {
   if (!adsEnabled || isPlus || !initialized) return null;
 
-  const ad = InterstitialAd.createForAdRequest(END_OF_DECK_AD_UNIT, {
+  const ad = InterstitialAd.createForAdRequest(adUnitId(), {
     requestNonPersonalizedAdsOnly: true,
   });
 

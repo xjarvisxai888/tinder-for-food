@@ -15,14 +15,19 @@ export function useGroupLobby(lobbyId: string | null) {
 
   const refresh = useCallback(async () => {
     if (!lobbyId) return;
-    const [l, m, x] = await Promise.all([
-      getLobby(lobbyId),
-      listMembers(lobbyId),
-      listMatches(lobbyId),
-    ]);
-    setLobby(l);
-    setMembers(m);
-    setMatches(x);
+    try {
+      const [l, m, x] = await Promise.all([
+        getLobby(lobbyId),
+        listMembers(lobbyId),
+        listMatches(lobbyId),
+      ]);
+      setLobby(l);
+      setMembers(m);
+      setMatches(x);
+    } catch {
+      // Transient fetch failure: realtime events / the next reconnect
+      // reconcile, so don't crash the lobby screen.
+    }
   }, [lobbyId]);
 
   useEffect(() => {
@@ -37,7 +42,13 @@ export function useGroupLobby(lobbyId: string | null) {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'group_members', filter: `lobby_id=eq.${lobbyId}` },
         () => {
-          if (!cancelled) void listMembers(lobbyId).then(setMembers);
+          if (!cancelled) {
+            listMembers(lobbyId)
+              .then((m) => {
+                if (!cancelled) setMembers(m);
+              })
+              .catch(() => undefined);
+          }
         },
       )
       .on(
